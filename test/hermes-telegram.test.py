@@ -370,6 +370,11 @@ class Reconnect(unittest.TestCase):
         for app in apps:
             app.bot.send_photo.assert_not_awaited()
 
+    def test_a_released_adapter_never_hands_its_record_to_another_bot(self):
+        for _ in range(2):
+            self.hand(Adapter())  # nothing else holds the adapter, as with one the gateway let go
+        self.assertEqual(len(self.bridge.clients), 2)
+
     def test_a_reconnect_with_a_new_adapter_replaces_the_app_that_stopped(self):
         lost, retry = Adapter(), Adapter()
         first = self.hand(lost)

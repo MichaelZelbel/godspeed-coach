@@ -18,6 +18,7 @@ class ProgressTelegram:
     def __init__(self, root, renderer):
         self.root, self.renderer = root, renderer
         self.clients = {}
+        self.adapters = {}  # keeps each recorded adapter alive, so its id() is never reused by another bot
         self.silent = None  # (why no habit button can be sent, when that was last logged)
         self.lock = threading.Lock()
         self.active = True
@@ -113,7 +114,10 @@ class ProgressTelegram:
         # The SDK client is provided by the public plugin API. The adapter remains untouched.
         # Hermes builds a new app for every connection attempt and hands each one here with the same
         # adapter (one adapter per bot), so a retry replaces the attempt it retries.
-        self.clients[id(adapter) if adapter is not None else id(native)] = (native, loop)
+        key = id(adapter) if adapter is not None else id(native)
+        with self.lock:
+            self.adapters[key] = adapter
+            self.clients[key] = (native, loop)
         native.add_handler(CallbackQueryHandler(self.callback, pattern=r"^gsh1:"))
 
     def client(self):
@@ -121,17 +125,17 @@ class ProgressTelegram:
         saying why, when there is no such app. Only a running app counts: Hermes starts an app once
         its connection worked and stops it when it disconnects, so a failed attempt and an app a
         reconnect replaced (the gateway then builds a new adapter) never count."""
-        handed = list(self.clients.values())
+        with self.lock:
+            handed = list(self.clients.values())
         # python-telegram-bot's Application always says whether it runs; a stand-in that does not say counts.
-        live = [(app, loop) for app, loop in handed if not loop.is_closed() and getattr(app, "running", True)]
+        live = [(app, loop) for app, loop in handed if not loop.is_closed() and getattr(app, "running", True)
+                and loop.is_running()]
         if not handed:
             reason = "no Telegram app was handed over yet"
         elif not live:
             reason = "no Telegram app is running (%d handed over)" % len(handed)
         elif len(live) > 1:
             reason = "%d Telegram apps are running at once, and habit buttons never guess which bot" % len(live)
-        elif not live[0][1].is_running():
-            reason = "the Telegram loop is not running"
         else:
             self.silent = None
             return live[0]
@@ -141,9 +145,10 @@ class ProgressTelegram:
     def unsendable(self, reason):
         """One line per change of reason, and while the reason stays, at most one a minute."""
         now = time.monotonic()
-        if self.silent and self.silent[0] == reason and now - self.silent[1] < 60:
-            return
-        self.silent = (reason, now)
+        with self.lock:
+            if self.silent and self.silent[0] == reason and now - self.silent[1] < 60:
+                return
+            self.silent = (reason, now)
         log.warning("godspeed-coach: no habit button can be sent: %s", reason)
 
     def attempt(self, habit_id, route, request_id, bot_id):
@@ -289,4 +294,7 @@ class ProgressTelegram:
 
     def close(self):
         self.active = False
-        self.clients.clear()
+        with self.lock:
+            self.clients.clear()
+            self.adapters.clear()
+            self.silent = None

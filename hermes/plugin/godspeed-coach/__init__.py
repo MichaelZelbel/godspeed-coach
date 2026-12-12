@@ -124,8 +124,14 @@ def on_progress_reply(**kwargs):
         # two bots at once): then the picture goes out as MEDIA, as it does with no client at all.
         # True or False means a send was attempted, and it is never replayed.
         habits = entry.get("habits", {})
-        unsent = [habit_id for habit_id, habit in habits.items()
-                  if _progress_telegram.deliver(habit["id"], entry["route"], ":".join(key), entry.get("locale", "en")) is None]
+        unsent = []
+        for habit_id, habit in habits.items():
+            try:
+                sent = _progress_telegram.deliver(habit.get("id") or habit_id, entry["route"], ":".join(key), entry.get("locale", "en"))
+            except Exception:
+                sent = False  # Unknown outcome: the text reply stays, and nothing is replayed.
+            if sent is None:
+                unsent.append(habit_id)
         if not unsent:
             return response
         paths = [entry["paths"][habit_id] for habit_id in unsent]

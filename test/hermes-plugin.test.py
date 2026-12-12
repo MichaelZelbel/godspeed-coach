@@ -35,6 +35,7 @@ class ProgressHooks(unittest.TestCase):
         self.addCleanup(self.route_patch.stop)
         plugin._progress_pending.clear()
         plugin._progress_telegram.clients.clear()
+        plugin._progress_telegram.silent = None
         plugin._output_bus.append = plugin.on_progress_reply
         if hasattr(plugin._output_bus, "voice_transform"):
             del plugin._output_bus.voice_transform
